@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>엔트리(.ent) 뜯어보기 툴</title>
+    <!-- Gzip 해제용 라이브러리 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+    <style>
+        :root { 
+            --bg-color: #f4f6f9; 
+            --accent: #4a90e2; 
+            --code-bg: #1e1e1e;
+            --text-color: #333;
+            
+            /* 엔트리 블록 색상 */
+            --block-start: #3bbd70;    
+            --block-flow: #1eccd9;     
+            --block-move: #8b45dd;     
+            --block-looks: #e63c55;    
+            --block-brush: #ff4d4d;    
+            --block-sound: #83a918;    
+            --block-judge: #5961d6;    
+            --block-calc: #e9ae08;     
+            --block-var: #d42e97;      
+            --block-func: #b02e5a;     
+            --block-default: #9aa0a6;
+        }
+
+        body { font-family: 'Pretendard', 'Malgun Gothic', sans-serif; padding: 20px; background: var(--bg-color); color: var(--text-color); margin: 0; }
+        
+        .container { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+        /* 0. 사용법 가이드 */
+        .guide-box {
+            background: #fff; padding: 25px; border-radius: 12px; border-left: 5px solid var(--accent);
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05); margin-bottom: 10px;
+        }
+        .guide-box h2 { margin: 0 0 15px 0; font-size: 1.2rem; color: #2c3e50; }
+        .guide-step { display: flex; align-items: flex-start; margin-bottom: 10px; font-size: 0.95rem; line-height: 1.6; }
+        .guide-step .num { 
+            background: var(--accent); color: white; width: 24px; height: 24px; 
+            border-radius: 50%; display: flex; align-items: center; justify-content: center; 
+            margin-right: 10px; flex-shrink: 0; font-size: 0.8rem; font-weight: bold;
+        }
+
+        /* 1. 업로드 영역 */
+        .upload-box { 
+            background: white; padding: 40px; border-radius: 16px; 
+            border: 3px dashed #cbd5e0; text-align: center; 
+            transition: all 0.3s ease; position: relative;
+        }
+        .upload-box.dragover {
+            border-color: var(--accent);
+            background-color: rgba(74, 144, 226, 0.05);
+            transform: scale(1.01);
+        }
+        .custom-file-upload {
+            display: inline-block; padding: 12px 30px; margin-top: 15px;
+            background: var(--accent); color: white; border-radius: 25px;
+            font-weight: bold; cursor: pointer; transition: 0.2s;
+        }
+        .custom-file-upload:hover { background: #357abd; box-shadow: 0 4px 10px rgba(74,144,226,0.3); }
+        input[type="file"] { display: none; }
+
+        /* 2. 미디어 섹션 (분리됨) */
+        .media-container { display: flex; flex-direction: column; gap: 20px; }
+        .media-section { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); display: none; }
+        .section-header { font-size: 1.1rem; font-weight: bold; margin-bottom: 15px; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px; color: #555; display: flex; align-items: center; gap: 8px; }
+        
+        .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 15px; }
+        .media-item { 
+            background: #f8f9fa; border: 1px solid #dee2e6; padding: 10px; border-radius: 8px; 
+            text-align: center; font-size: 0.8em; overflow: hidden;
+        }
+        .media-item img { width: 100%; height: 80px; object-fit: contain; margin-bottom: 5px; }
+        .media-item audio { width: 100%; height: 30px; margin-top: 5px; }
+
+        /* 3. 코드 뷰어 */
+        .code-viewer { background: white; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); overflow: hidden; min-height: 400px; display: flex; flex-direction: column;}
+        .tabs { display: flex; background: #eaecf0; padding: 10px 10px 0; border-bottom: 1px solid #ddd; }
+        .tab-btn {
+            padding: 10px 20px; border: none; background: none; font-weight: bold; color: #666; cursor: pointer;
+            border-radius: 8px 8px 0 0; margin-right: 5px; transition: 0.2s;
+        }
+        .tab-btn.active { background: white; color: var(--accent); border-bottom: 3px solid var(--accent); }
+        
+        .code-content { padding: 20px; flex-grow: 1; }
+        
+        /* 텍스트 모드 (왼쪽 정렬 필수) */
+        #text-view { 
+            background: var(--code-bg); color: #d4d4d4; padding: 20px; border-radius: 8px; 
+            white-space: pre-wrap; font-family: 'Consolas', monospace; font-size: 14px; 
+            overflow-x: auto; line-height: 1.5; text-align: left; /* 왼쪽 정렬 */
+            display: none; tab-size: 4;
+        }
+
+        /* 블록 모드 스타일 */
+        #block-view { font-family: 'Malgun Gothic', sans-serif; text-align: left; }
+        .scene-container { margin-bottom: 30px; border: 1px solid #eee; border-radius: 8px; padding: 15px; background: #fbfbfb; }
+        .scene-title { font-size: 1.3em; font-weight: bold; margin-bottom: 15px; color: #333; border-bottom: 2px solid #ddd; padding-bottom: 5px; }
+        .obj-container { margin-left: 5px; margin-bottom: 20px; border-left: 4px solid #ddd; padding-left: 15px; }
+        .obj-title { font-weight: bold; color: #555; margin-bottom: 10px; display: flex; align-items: center; gap: 10px;}
+        .obj-badge { font-size: 0.8em; background: #eee; padding: 2px 6px; border-radius: 4px; color: #666; }
+
+        .entry-block {
+            display: inline-block; padding: 6px 14px; margin: 3px 0; border-radius: 20px;
+            color: white; font-size: 13px; font-weight: 500; white-space: nowrap;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+        }
+        .block-wrapper { display: flex; flex-direction: column; align-items: flex-start; }
+        .block-nested {
+            border-left: 4px solid rgba(0,0,0,0.1); padding-left: 12px; margin-left: 12px;
+            margin-top: 2px; margin-bottom: 2px; min-height: 10px; width: 100%;
+        }
+
+        /* 블록 색상 클래스 */
+        .bg-start { background-color: var(--block-start); }
+        .bg-flow { background-color: var(--block-flow); }
+        .bg-move { background-color: var(--block-move); }
+        .bg-looks { background-color: var(--block-looks); }
+        .bg-brush { background-color: var(--block-brush); }
+        .bg-sound { background-color: var(--block-sound); }
+        .bg-judge { background-color: var(--block-judge); }
+        .bg-calc { background-color: var(--block-calc); }
+        .bg-var { background-color: var(--block-var); }
+        .bg-func { background-color: var(--block-func); }
+        .bg-default { background-color: var(--block-default); }
+
+        #status { margin-top: 15px; font-weight: bold; min-height: 24px; }
+        .success { color: #28a745; }
+        .error { color: #dc3545; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    
+    <!-- 0. 사용법 가이드 -->
+    <div class="guide-box">
+        <h2>💡 어떻게 쓰는 건가요?</h2>
+        <div class="guide-step">
+            <span class="num">1</span>
+            <span>엔트리 사이트에서 원하는 작품의 <b>코드보기</b> 페이지에 들어갑니다.</span>
+        </div>
+        <div class="guide-step">
+            <span class="num">2</span>
+            <span>상단 메뉴 중 <b>저장하기</b> 버튼을 누르고 <b>[내 컴퓨터에 저장하기]</b>를 클릭합니다.</span>
+        </div>
+        <div class="guide-step">
+            <span class="num">3</span>
+            <span>다운로드 받은 <b>.ent</b> 파일을 아래 상자에 드래그해서 넣습니다.</span>
+        </div>
+    </div>
+
+    <!-- 1. 업로드 영역 -->
+    <div class="upload-box" id="dropArea">
+        <h2 style="margin:0;">엔트리 파일 업로드</h2>
+        <p style="color:#888; margin-top:5px;">.ent 파일을 이곳에 놓아주세요</p>
+        
+        <label for="fileInput" class="custom-file-upload">
+            파일 선택하기
+        </label>
+        <input type="file" id="fileInput" accept=".ent, .tar.gz">
+        
+        <div id="status"></div>
+    </div>
+
+    <!-- 2. 미디어 리소스 영역 (이미지/소리 분리) -->
+    <div class="media-container">
+        <!-- 이미지 섹션 -->
+        <div class="media-section" id="imageSection">
+            <div class="section-header">🖼️ 이미지 리소스</div>
+            <div class="media-grid" id="imageList"></div>
+        </div>
+
+        <!-- 소리 섹션 -->
+        <div class="media-section" id="soundSection">
+            <div class="section-header">🎵 소리 리소스</div>
+            <div class="media-grid" id="soundList"></div>
+        </div>
+    </div>
+
+    <!-- 3. 코드 뷰어 영역 -->
+    <div class="code-viewer">
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab('block')">🎨 블록 디자인 보기</button>
+            <button class="tab-btn" onclick="switchTab('text')">📜 텍스트로 보기</button>
+        </div>
+        <div class="code-content">
+            <div id="block-view">
+                <div style="color:#999; text-align:center; padding:50px;">
+                    파일을 업로드하면 블록 코드가 시각화되어 표시됩니다.
+                </div>
+            </div>
+            <pre id="text-view"></pre>
+        </div>
+    </div>
+</div>
+
+<script>
+    // =========================================================
+    // 설정 & 데이터
+    // =========================================================
+    const BLOCK_COLORS = {
+        "start": "bg-start", "flow": "bg-flow", "movement": "bg-move", "looks": "bg-looks",
+        "brush": "bg-brush", "sound": "bg-sound", "judgement": "bg-judge", "calc": "bg-calc",
+        "variable": "bg-var", "func": "bg-func", "default": "bg-default"
+    };
+
+    function getBlockCategory(type) {
+        if (type.startsWith("when_") || type.includes("start") || type.includes("click")) return "start";
+        if (type.includes("repeat") || type.includes("if") || type.includes("wait")) return "flow";
+        if (type.includes("move") || type.includes("rotate") || type.includes("locate") || type.includes("direction")) return "movement";
+        if (type.includes("show") || type.includes("hide") || type.includes("shape") || type.includes("effect") || type.includes("dialog")) return "looks";
+        if (type.includes("sound") || type.includes("bgm")) return "sound";
+        if (type.includes("calc") || type.includes("string") || type.includes("random")) return "calc";
+        if (type.includes("judge") || type.includes("boolean") || type.includes("is_")) return "judgement";
+        if (type.includes("variable") || type.includes("message") || type.includes("ask")) return "variable";
+        if (type.includes("func")) return "func";
+        if (type.includes("brush") || type.includes("draw")) return "brush";
+        return "default";
+    }
+
+    const BLOCK_MAP = {
+        "when_run_button_click": "시작하기 버튼을 클릭했을 때",
+        "when_some_key_pressed": "키를 눌렀을 때",
+        "mouse_clicked": "마우스를 클릭했을 때",
+        "mouse_click_cancled": "마우스 클릭을 해제했을 때",
+        "when_object_click": "이 오브젝트를 클릭했을 때",
+        "when_message_cast": "신호를 받았을 때",
+        "wait_second": "초 기다리기",
+        "repeat_basic": "번 반복하기",
+        "repeat_inf": "계속 반복하기",
+        "repeat_while_true": "이 될 때까지 반복하기",
+        "_if": "만일 (참) 이라면",
+        "if_else": "만일 (참) 이라면 / 아니면",
+        "move_direction": "이동 방향으로 움직이기",
+        "bounce_wall": "화면 끝에 닿으면 튕기기",
+        "move_x": "x좌표 바꾸기",
+        "move_y": "y좌표 바꾸기",
+        "locate_xy": "x, y 위치로 이동하기",
+        "show": "모양 보이기",
+        "hide": "모양 숨기기",
+        "dialog": "말하기",
+        "sound_something_with_block": "소리 재생하기",
+        "calc_basic": "계산",
+        "message_cast": "신호 보내기",
+        "function_create": "함수 정의"
+    };
+
+    function getBlockLabel(type) {
+        if(type.startsWith("func_")) return "함수 호출: " + type.split('_')[1];
+        return BLOCK_MAP[type] || type;
+    }
+
+    // =========================================================
+    // 메인 로직
+    // =========================================================
+    const dropArea = document.getElementById('dropArea');
+    const fileInput = document.getElementById('fileInput');
+    const statusDiv = document.getElementById('status');
+    const imageSection = document.getElementById('imageSection');
+    const imageList = document.getElementById('imageList');
+    const soundSection = document.getElementById('soundSection');
+    const soundList = document.getElementById('soundList');
+    const textView = document.getElementById('text-view');
+    const blockView = document.getElementById('block-view');
+
+    // Drag & Drop
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        dropArea.addEventListener(eventName, preventDefaults, false);
+    });
+    function preventDefaults(e) { e.preventDefault(); e.stopPropagation(); }
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropArea.addEventListener(eventName, () => dropArea.classList.add('dragover'), false);
+    });
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropArea.addEventListener(eventName, () => dropArea.classList.remove('dragover'), false);
+    });
+
+    dropArea.addEventListener('drop', handleDrop, false);
+    fileInput.addEventListener('change', (e) => handleFiles(e.target.files), false);
+
+    function handleDrop(e) {
+        const dt = e.dataTransfer;
+        const files = dt.files;
+        handleFiles(files);
+    }
+
+    async function handleFiles(files) {
+        if(!files.length) return;
+        const file = files[0];
+        
+        // Reset UI
+        statusDiv.className = "";
+        statusDiv.innerHTML = "📦 분석 중...";
+        imageList.innerHTML = "";
+        soundList.innerHTML = "";
+        imageSection.style.display = "none";
+        soundSection.style.display = "none";
+        textView.textContent = "";
+        blockView.innerHTML = "";
+
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            let tarData;
+            try {
+                tarData = pako.ungzip(new Uint8Array(arrayBuffer));
+            } catch(e) { throw new Error("엔트리(.ent) 파일이 아니거나 손상되었습니다."); }
+
+            const extractedFiles = untar(tarData);
+            
+            // 미디어 분리 렌더링
+            renderSeparatedMedia(extractedFiles);
+
+            // Project.json 파싱
+            const projectFile = extractedFiles.find(f => f.name.endsWith("project.json"));
+            if(projectFile) {
+                const jsonStr = new TextDecoder('utf-8').decode(projectFile.data);
+                const projectData = JSON.parse(jsonStr);
+                
+                statusDiv.className = "success";
+                statusDiv.innerHTML = `✅ <b>${file.name}</b> 로드 완료!`;
+
+                // 텍스트 모드 (왼쪽 정렬됨)
+                textView.textContent = generateTextMode(projectData);
+
+                // 블록 모드
+                generateBlockMode(projectData, blockView);
+            } else {
+                throw new Error("project.json 파일이 없습니다.");
+            }
+
+        } catch(err) {
+            console.error(err);
+            statusDiv.className = "error";
+            statusDiv.innerHTML = `❌ 오류: ${err.message}`;
+        }
+    }
+
+    // =========================================================
+    // 파서 & 렌더러
+    // =========================================================
+    function untar(data) {
+        const files = []; let offset = 0;
+        while(offset < data.length) {
+            if (offset + 512 > data.length) break;
+            let nameBytes = data.subarray(offset, offset + 100);
+            let name = ""; for(let i=0;i<100;i++){ if(nameBytes[i]===0)break; name+=String.fromCharCode(nameBytes[i]); }
+            if(name.length===0) break;
+            let sizeStr = ""; let sizeBytes = data.subarray(offset+124, offset+136);
+            for(let i=0;i<sizeBytes.length;i++){ if(sizeBytes[i]===0)break; sizeStr+=String.fromCharCode(sizeBytes[i]); }
+            const size = parseInt(sizeStr.trim(), 8)||0;
+            const type = String.fromCharCode(data[offset+156]);
+            if(type==='0'||type==='\0'){ files.push({name:name, data:data.subarray(offset+512, offset+512+size)}); }
+            offset += 512 + (Math.ceil(size/512)*512);
+        }
+        return files;
+    }
+
+    function renderSeparatedMedia(files) {
+        let imgCount = 0;
+        let soundCount = 0;
+
+        files.forEach(f => {
+            const ext = f.name.split('.').pop().toLowerCase();
+            const blob = new Blob([f.data]);
+            const url = URL.createObjectURL(blob);
+            const simpleName = f.name.split('/').pop();
+
+            // 이미지
+            if(['png','jpg','jpeg','svg','gif'].includes(ext)) {
+                imgCount++;
+                const div = document.createElement('div');
+                div.className = 'media-item';
+                div.innerHTML = `<img src="${url}"><div title="${f.name}">${simpleName}</div>`;
+                imageList.appendChild(div);
+            }
+            // 소리
+            else if(['mp3','wav'].includes(ext)) {
+                soundCount++;
+                const div = document.createElement('div');
+                div.className = 'media-item';
+                div.innerHTML = `<div title="${f.name}" style="margin-bottom:5px; font-weight:bold;">${simpleName}</div><audio controls src="${url}"></audio>`;
+                soundList.appendChild(div);
+            }
+        });
+
+        if(imgCount > 0) imageSection.style.display = "block";
+        if(soundCount > 0) soundSection.style.display = "block";
+    }
+
+    // 텍스트 모드 생성
+    function generateTextMode(data) {
+        let buffer = "";
+        const log = (t) => buffer += t + "\n";
+        const idMap = buildIdMap(data);
+
+        log(`[프로젝트 명] ${data.name || '제목 없음'}`);
+        
+        (data.scenes || []).forEach((scene, i) => {
+            log(`\n========================================`);
+            log(`[장면 ${i+1}] ${scene.name}`);
+            log(`========================================`);
+            
+            const objs = (data.objects || []).filter(o => o.scene === scene.id);
+            objs.forEach(obj => {
+                log(`\n  ▶ 오브젝트: ${obj.name} (${obj.objectType})`);
+                if(obj.script) log(parseScriptText(obj.script, idMap, 1));
+                else log("    (코드 없음)");
+            });
+        });
+        return buffer;
+    }
+
+    function parseScriptText(scriptJson, idMap, indent) {
+        let output = "";
+        const indentStr = "    ".repeat(indent);
+        let blocks;
+        try { blocks = typeof scriptJson === 'string' ? JSON.parse(scriptJson) : scriptJson; } catch{ return ""; }
+        if(!blocks) return "";
+
+        if(Array.isArray(blocks) && blocks.length > 0 && Array.isArray(blocks[0])) {
+            blocks.forEach(group => {
+                output += parseScriptText(group, idMap, indent);
+                output += "\n";
+            });
+            return output;
+        }
+
+        blocks.forEach(block => {
+            const name = getBlockLabel(block.type);
+            const params = parseParams(block.params, idMap).join(", ");
+            // 파이썬 스타일 텍스트 출력
+            output += `${indentStr}${name}`;
+            if(params) output += ` (${params})`;
+            output += "\n";
+            
+            if(block.statements && block.statements.length > 0) {
+                block.statements.forEach(stmt => {
+                    output += parseScriptText(stmt, idMap, indent + 1);
+                });
+            }
+        });
+        return output;
+    }
+
+    // 블록 모드 생성 (DOM)
+    function generateBlockMode(data, container) {
+        const idMap = buildIdMap(data);
+        const scenes = data.scenes || [];
+        const objects = data.objects || [];
+
+        scenes.forEach(scene => {
+            const sceneDiv = document.createElement('div');
+            sceneDiv.className = 'scene-container';
+            sceneDiv.innerHTML = `<div class="scene-title">🎬 장면: ${scene.name}</div>`;
+
+            const sceneObjs = objects.filter(o => o.scene === scene.id);
+            sceneObjs.forEach(obj => {
+                const objDiv = document.createElement('div');
+                objDiv.className = 'obj-container';
+                objDiv.innerHTML = `<div class="obj-title">📦 ${obj.name} <span class="obj-badge">${obj.objectType}</span></div>`;
+                
+                if(obj.script) {
+                    let blocks;
+                    try { blocks = JSON.parse(obj.script); } catch(e){}
+                    if(blocks) {
+                        blocks.forEach(group => {
+                            if(group && group.length > 0) {
+                                const groupDiv = document.createElement('div');
+                                groupDiv.style.marginBottom = "15px";
+                                renderBlockList(group, groupDiv, idMap);
+                                objDiv.appendChild(groupDiv);
+                            }
+                        });
+                    }
+                } else {
+                    objDiv.innerHTML += `<div style="color:#aaa; font-size:0.9em; margin-left:10px;">(코드 없음)</div>`;
+                }
+                sceneDiv.appendChild(objDiv);
+            });
+            container.appendChild(sceneDiv);
+        });
+    }
+
+    function renderBlockList(blockList, parentElement, idMap) {
+        blockList.forEach(block => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'block-wrapper';
+
+            const blockDiv = document.createElement('div');
+            const category = getBlockCategory(block.type);
+            blockDiv.className = `entry-block ${BLOCK_COLORS[category]}`;
+            
+            const label = getBlockLabel(block.type);
+            const params = parseParams(block.params, idMap);
+            
+            let textContent = label;
+            if(params.length > 0) textContent += ` [ ${params.join(', ')} ]`;
+            
+            blockDiv.textContent = textContent;
+            wrapper.appendChild(blockDiv);
+
+            if(block.statements && block.statements.length > 0) {
+                block.statements.forEach(stmt => {
+                    const nested = document.createElement('div');
+                    nested.className = 'block-nested';
+                    renderBlockList(stmt, nested, idMap);
+                    wrapper.appendChild(nested);
+                });
+            }
+            parentElement.appendChild(wrapper);
+        });
+    }
+
+    function buildIdMap(data) {
+        const map = {};
+        (data.variables||[]).forEach(v=>map[v.id]=v.name);
+        (data.messages||[]).forEach(m=>map[m.id]=m.name);
+        (data.scenes||[]).forEach(s=>map[s.id]=s.name);
+        return map;
+    }
+
+    function parseParams(params, idMap) {
+        if(!params) return [];
+        const res = [];
+        params.forEach(p => {
+            if(p===null) return;
+            if(typeof p === 'string') res.push(idMap[p] || p);
+            else if(typeof p === 'object') {
+                if(p.type==='True') res.push('참');
+                else if(p.type==='False') res.push('거짓');
+                else if(p.params) res.push(p.params[0]);
+                else res.push('값');
+            }
+        });
+        return res;
+    }
+
+    window.switchTab = function(mode) {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelector(`.tab-btn[onclick="switchTab('${mode}')"]`).classList.add('active');
+        
+        if(mode === 'block') {
+            document.getElementById('block-view').style.display = 'block';
+            document.getElementById('text-view').style.display = 'none';
+        } else {
+            document.getElementById('block-view').style.display = 'none';
+            document.getElementById('text-view').style.display = 'block';
+        }
+    }
+</script>
+
+</body>
+</html>
